@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Recon-Tool | Security Discovery Dashboard</title>
+    <style>
+        :root {
+            --bg: #0b0e14;
+            --surface: #141922;
+            --border: #232a36;
+            --text: #e6edf3;
+            --muted: #8b949e;
+            --accent: #3fb950;
+            --critical: #ff4d4f;
+            --medium: #ffa940;
+            --info: #38bdf8;
+            --low: #3fb950;
+        }
+        * { box-sizing: border-box; }
+        body {
+            font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            margin: 0;
+            padding: 32px;
+        }
+        .container { max-width: 1100px; margin: 0 auto; }
+        header {
+            border-bottom: 1px solid var(--border);
+            padding-bottom: 16px;
+            margin-bottom: 20px;
+        }
+        h1 {
+            margin: 0 0 8px 0;
+            color: var(--accent);
+            font-size: 1.9rem;
+            letter-spacing: 0.04em;
+        }
+        .subtitle { color: var(--muted); margin: 0; font-size: 0.95rem; }
+        .meta-bar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 16px;
+            margin: 18px 0;
+            font-size: 0.88rem;
+            color: var(--muted);
+        }
+        .meta-bar strong { color: var(--text); }
+        .filters {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-bottom: 20px;
+        }
+        .filter-btn {
+            background: var(--surface);
+            color: var(--text);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 6px 14px;
+            font-size: 0.85rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: border-color 0.15s, background 0.15s;
+        }
+        .filter-btn:hover { border-color: var(--accent); }
+        .filter-btn.active {
+            background: var(--accent);
+            color: #0b0e14;
+            border-color: var(--accent);
+        }
+        .finding-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-left: 6px solid var(--low);
+            border-radius: 6px;
+            padding: 14px 18px;
+            margin-bottom: 12px;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 12px;
+        }
+        .finding-card[data-severity="CRITICAL"] { border-left-color: var(--critical); }
+        .finding-card[data-severity="MEDIUM"] { border-left-color: var(--medium); }
+        .finding-card[data-severity="INFO"] { border-left-color: var(--info); }
+        .finding-card[data-severity="LOW"] { border-left-color: var(--low); }
+        .severity-badge {
+            font-weight: 700;
+            padding: 4px 10px;
+            border-radius: 4px;
+            font-size: 0.75rem;
+            color: #0b0e14;
+            min-width: 78px;
+            text-align: center;
+        }
+        .badge-CRITICAL { background: var(--critical); }
+        .badge-MEDIUM { background: var(--medium); }
+        .badge-INFO { background: var(--info); }
+        .badge-LOW { background: var(--low); }
+        .finding-url {
+            font-family: "Courier New", Courier, monospace;
+            font-size: 0.98rem;
+            word-break: break-all;
+            flex: 1;
+        }
+        .finding-meta {
+            color: var(--muted);
+            font-size: 0.82rem;
+            white-space: nowrap;
+        }
+        .empty-state {
+            text-align: center;
+            color: var(--muted);
+            padding: 48px 16px;
+            border: 1px dashed var(--border);
+            border-radius: 8px;
+        }
+        footer {
+            margin-top: 40px;
+            padding-top: 16px;
+            border-top: 1px solid var(--border);
+            color: var(--muted);
+            font-size: 0.82rem;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>[DASHBOARD] Security Discovery Feed</h1>
+            <p class="subtitle">Live monitoring: polling <code>/api/findings</code> every 5 seconds.</p>
+        </header>
+
+        <div class="meta-bar">
+            <span>Status: <strong id="scan-status">idle</strong></span>
+            <span>Targets: <strong id="targets-count">0</strong></span>
+            <span>Last Updated: <strong id="last-updated">-</strong></span>
+        </div>
+
+        <div class="filters" id="filter-bar">
+            <button class="filter-btn active" data-severity="ALL">ALL (<span id="count-ALL">0</span>)</button>
+            <button class="filter-btn" data-severity="CRITICAL">CRITICAL (<span id="count-CRITICAL">0</span>)</button>
+            <button class="filter-btn" data-severity="MEDIUM">MEDIUM (<span id="count-MEDIUM">0</span>)</button>
+            <button class="filter-btn" data-severity="INFO">INFO (<span id="count-INFO">0</span>)</button>
+            <button class="filter-btn" data-severity="LOW">LOW (<span id="count-LOW">0</span>)</button>
+        </div>
+
+        <div id="findings-container">
+            <div class="empty-state">No findings loaded yet...</div>
+        </div>
+
+        <footer>
+            recon-tool v2.1 &mdash; Local dashboard bound to 127.0.0.1 for authorized security research only.
+        </footer>
+    </div>
+
+    <script>
+        let currentSeverity = "ALL";
+
+        function renderFindings(findings) {
+            const container = document.getElementById("findings-container");
+            container.textContent = "";
+
+            if (!findings || findings.length === 0) {
+                const empty = document.createElement("div");
+                empty.className = "empty-state";
+                empty.textContent = "No findings match the current filter.";
+                container.appendChild(empty);
+                return;
+            }
+
+            findings.forEach((item) => {
+                const severity = String(item.severity || "LOW").toUpperCase();
+
+                const card = document.createElement("div");
+                card.className = "finding-card";
+                card.dataset.severity = severity;
+
+                const badge = document.createElement("span");
+                badge.className = `severity-badge badge-${severity}`;
+                badge.textContent = severity;
+
+                const url = document.createElement("span");
+                url.className = "finding-url";
+                url.textContent = item.url || "";
+
+                const meta = document.createElement("span");
+                meta.className = "finding-meta";
+                const status = item.status_code ?? "-";
+                const size = item.size ?? "-";
+                meta.textContent = `HTTP ${status} | ${size} bytes`;
+
+                card.appendChild(badge);
+                card.appendChild(url);
+                card.appendChild(meta);
+                container.appendChild(card);
+            });
+        }
+
+        async function refreshFindings() {
+            try {
+                const url = `/api/findings?severity=${encodeURIComponent(currentSeverity)}`;
+                const response = await fetch(url, { cache: "no-store" });
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}`);
+                }
+                const data = await response.json();
+
+                const metadata = data.metadata || {};
+                const counts = data.counts || {};
+
+                document.getElementById("scan-status").textContent = metadata.status || "idle";
+                document.getElementById("targets-count").textContent = metadata.targets_count ?? 0;
+                document.getElementById("last-updated").textContent = new Date().toLocaleTimeString();
+
+                ["ALL", "CRITICAL", "MEDIUM", "INFO", "LOW"].forEach((level) => {
+                    const el = document.getElementById(`count-${level}`);
+                    if (el) el.textContent = counts[level] ?? 0;
+                });
+
+                renderFindings(data.findings || []);
+            } catch (err) {
+                document.getElementById("scan-status").textContent = "disconnected";
+            }
+        }
+
+        document.querySelectorAll(".filter-btn").forEach((button) => {
+            button.addEventListener("click", () => {
+                document.querySelectorAll(".filter-btn").forEach((b) => b.classList.remove("active"));
+                button.classList.add("active");
+                currentSeverity = button.dataset.severity;
+                refreshFindings();
+            });
+        });
+
+        refreshFindings();
+        setInterval(refreshFindings, 5000);
+    </script>
+</body>
+</html>
